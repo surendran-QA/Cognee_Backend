@@ -9,10 +9,10 @@ import console_ui
 from queue_manager import payload_queue, background_worker, INGESTION_DIR
 from llm_service import analyze_setup_payload, save_failed_payload
 
-app = FastAPI(title="Ninaivaatral Quant - Cognee Integration")
+from contextlib import asynccontextmanager
 
-@app.on_event("startup")
-async def startup_event():
+@asynccontextmanager
+async def lifespan(app: FastAPI):
     console_ui.print_logo()
     
     pending_files = glob.glob(f"{INGESTION_DIR}/*.json")
@@ -22,6 +22,9 @@ async def startup_event():
         print(f"[Startup] Recovered {len(pending_files)} pending payloads from disk!")
         
     asyncio.create_task(background_worker())
+    yield
+
+app = FastAPI(title="Ninaivaatral Quant - Cognee Integration", lifespan=lifespan)
 
 @app.post("/memory")
 async def add_memory(request: Request):
