@@ -72,16 +72,21 @@ async def background_worker():
                 print(f"[Background Worker] Payload {payload_counter} received | data processing Completed")
                 print("="*60 + "\n")
             
-            # Success! Delete the persistent file
-            os.remove(filepath)
-            
+            # Success! Delete the persistent file safely
+            try:
+                os.remove(filepath)
+            except PermissionError:
+                print(f"[!] File Lock Detected: Cannot delete {filepath} right now. Bypassing safely.")
         except Exception as e:
             print(f"[Background Worker] Error processing memory: {str(e)}")
             if 'payload' in locals() and payload:
                 save_failed_payload(payload, "memory")
             # Delete from ingestion queue since it failed (and moved to failed queue)
             if os.path.exists(filepath):
-                os.remove(filepath)
+                try:
+                    os.remove(filepath)
+                except PermissionError:
+                    print(f"[!] File Lock Detected: Cannot delete {filepath} right now. Bypassing safely.")
         
         payload_queue.task_done()
         

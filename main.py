@@ -1,0 +1,84 @@
+import asyncio
+from fastapi import FastAPI, Request
+import uvicorn
+import glob
+import json
+import uuid
+from datetime import datetime
+import console_ui
+from queue_manager import payload_queue, background_worker, INGESTION_DIR
+from llm_service import analyze_setup_payload, save_failed_payload
+
+app = FastAPI(title="Ninaivaatral Quant - Cognee Integration")
+
+@app.on_event("startup")
+async def startup_event():
+    console_ui.print_logo()
+    
+    pending_files = glob.glob(f"{INGESTION_DIR}/*.json")
+    for file in pending_files:
+        await payload_queue.put(file)
+    if pending_files:
+        print(f"[Startup] Recovered {len(pending_files)} pending payloads from disk!")
+        
+    asyncio.create_task(background_worker())
+
+@app.post("/memory")
+async def add_memory(request: Request):
+    """
+    Receives JSON payload from the Quantower C# Indicator, 
+    adds it to the graph, and immediately cognifies it.
+    """
+    try:
+        data = await request.json()
+        payload = data.get("payload")
+        
+        if not payload:
+            return {"status": "error", "message": "No payload provided"}
+            
+        filename = f"{INGESTION_DIR}/payload_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:8]}.json"
+        with open(filename, "w") as f:
+            json.dump(data, f)
+            
+        await payload_queue.put(filename)
+        
+        return {"status": "success", "message": "Payload securely queued for processing."}
+        
+    except Exception as e:
+        print(f"Error queueing memory: {str(e)}")
+        return {"status": "error", "message": str(e)}
+
+analyze_counter = 0
+
+@app.post("/analyze")
+async def analyze_setup(request: Request):
+    """
+    Receives Morning Setup JSON payload from Indicator at 10:00 AM, 
+    queries the graph for AI Score, and queues the payload for background cognification.
+    """
+    global analyze_counter
+    try:
+        data = await request.json()
+        payload = data.get("payload")
+        
+        if not payload:
+            return {"status": "error", "message": "No payload provided"}
+            
+        analyze_counter += 1
+        print("\n" + "="*60)
+        print(f">>> [PAYLOAD {analyze_counter}] ACTIVE ANALYSIS REQUEST RECEIVED")
+        print("="*60)
+        print(payload)
+        print("="*60)
+        
+        return await analyze_setup_payload(payload, payload_queue, INGESTION_DIR)
+        
+    except Exception as e:
+        print(f"Error analyzing setup: {str(e)}")
+        if 'payload' in locals() and payload:
+            save_failed_payload(payload, "analyze")
+        return {"status": "error", "message": str(e), "win_probability": "50", "error_flag": True}
+
+if __name__ == "__main__":
+    print("Starting Cognee Memory Webhook on http://localhost:8000...")
+    uvicorn.run(app, host="0.0.0.0", port=8000)

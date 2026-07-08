@@ -23,9 +23,9 @@ Before running the backend, ensure you have the following installed on your mach
 
 To boot the system, you only need to run a single command. 
 
-1. Double-click the **`START_COGNEE_BACKEND.bat`** file, OR run it via terminal:
+1. Double-click the **`1_START_ALL_SERVERS.bat`** file, OR run it via terminal:
    ```bash
-   .\START_COGNEE_BACKEND.bat
+   .\1_START_ALL_SERVERS.bat
    ```
 
 > [!NOTE] 
