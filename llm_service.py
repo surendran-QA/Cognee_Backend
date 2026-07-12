@@ -49,16 +49,11 @@ async def analyze_setup_payload(payload: str, payload_queue: asyncio.Queue, INGE
     )
     
     try:
-        search_task = asyncio.create_task(cognee.search(query_text=search_query, query_type=SearchType.SUMMARIES))
+        search_task = asyncio.create_task(cognee.search(query_text=search_query, query_type=SearchType.CHUNKS))
         cognee_results = await asyncio.wait_for(search_task, timeout=15.0)
     except asyncio.TimeoutError:
         print("[!] LLM Search Timed Out (>15s). Slaughtering zombie task.")
         search_task.cancel()
-        
-        filename = f"{INGESTION_DIR}/payload_analyze_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:8]}.json"
-        with open(filename, "w") as f:
-            json.dump({"payload": payload, "auto_cognify": True}, f)
-        await payload_queue.put(filename)
         
         return {
             "status": "error", 
@@ -70,12 +65,6 @@ async def analyze_setup_payload(payload: str, payload_queue: asyncio.Queue, INGE
     except Exception as search_err:
         print(f"[!] Cognee Search Failed: {str(search_err)}")
         search_task.cancel()
-        
-        # We must queue the payload anyway so the background worker can run cognee.add() and initialize the DB!
-        filename = f"{INGESTION_DIR}/payload_analyze_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:8]}.json"
-        with open(filename, "w") as f:
-            json.dump({"payload": payload, "auto_cognify": True}, f)
-        await payload_queue.put(filename)
         
         return {
             "status": "error", 
@@ -89,11 +78,6 @@ async def analyze_setup_payload(payload: str, payload_queue: asyncio.Queue, INGE
         print("[!] Cognee Search Failed: Insufficient Historical Data.")
         print("-> [WARNING] Triggering Cold Start Fail-Safe.")
         
-        filename = f"{INGESTION_DIR}/payload_analyze_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:8]}.json"
-        with open(filename, "w") as f:
-            json.dump({"payload": payload, "auto_cognify": True}, f)
-        await payload_queue.put(filename)
-        
         return {
             "status": "success", 
             "confidence_score": "50", 
@@ -101,17 +85,26 @@ async def analyze_setup_payload(payload: str, payload_queue: asyncio.Queue, INGE
             "narrative": "Insufficient Historical Data. Cold Start."
         }
         
-    condensed_results = [str(res)[:500] for res in cognee_results]
+    condensed_results = []
+    for res in cognee_results:
+        res_str = str(res)
+        
+        # H2 Fix: Extract Outcome lines explicitly before slicing the top off
+        outcome_lines = []
+        for line in res_str.split('\n'):
+            if "Result:" in line or "Exit Reason:" in line:
+                outcome_lines.append(line.strip())
+                
+        condensed = res_str[:500]
+        if outcome_lines:
+            condensed += "\n[Extracted Outcome: " + " | ".join(outcome_lines) + "]"
+            
+        condensed_results.append(condensed)
     optimized_context = " | ".join(condensed_results)
     
     if not optimized_context.strip():
         print("-> Extracted context is empty. Triggering Cold Start Fail-Safe.")
         
-        filename = f"{INGESTION_DIR}/payload_analyze_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:8]}.json"
-        with open(filename, "w") as f:
-            json.dump({"payload": payload, "auto_cognify": True}, f)
-        await payload_queue.put(filename)
-        
         return {
             "status": "success", 
             "confidence_score": "50", 
@@ -119,7 +112,8 @@ async def analyze_setup_payload(payload: str, payload_queue: asyncio.Queue, INGE
             "narrative": "Insufficient Historical Data. Cold Start."
         }
     
-    print("2. [>] Mistral-Large AI Analyzing Historical Outcomes & Calculating Probabilities...")
+    ai_provider = os.getenv("LLM_PROVIDER", "Gemini").capitalize()
+    print(f"2. [>] {ai_provider} AI Analyzing Historical Outcomes & Calculating Probabilities...")
     
     try:
         response_coro = llm_client.chat.completions.create(
@@ -156,12 +150,6 @@ async def analyze_setup_payload(payload: str, payload_queue: asyncio.Queue, INGE
         
     print(f"-> [OK] AI Suggestion Generated! Confidence Score: {confidence_score} | Historical Win Rate: {historical_win_rate}")
     print("-> [INFO] Suggestion Sent to Quantower C# Webhook.\n")
-    
-    print("3. [+] Queueing Active Payload for Background Graph Insertion...")
-    filename = f"{INGESTION_DIR}/payload_analyze_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:8]}.json"
-    with open(filename, "w") as f:
-        json.dump({"payload": payload, "auto_cognify": True}, f)
-    await payload_queue.put(filename)
     
     return {
         "status": "success", 

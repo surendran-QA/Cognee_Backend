@@ -8,6 +8,10 @@ from datetime import datetime
 import console_ui
 from queue_manager import payload_queue, background_worker, INGESTION_DIR
 from llm_service import analyze_setup_payload, save_failed_payload
+import os
+
+ARCHIVE_DIR = "ArchivedPayloads"
+os.makedirs(ARCHIVE_DIR, exist_ok=True)
 
 from contextlib import asynccontextmanager
 
@@ -36,6 +40,11 @@ async def add_memory(request: Request):
         data = await request.json()
         payload = data.get("payload")
         
+        # Archiving (Batch 1 feature)
+        archive_file = f"{ARCHIVE_DIR}/Memory_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:8]}.json"
+        with open(archive_file, "w") as f:
+            json.dump(data, f)
+            
         if not payload:
             return {"status": "error", "message": "No payload provided"}
             
@@ -64,6 +73,11 @@ async def analyze_setup(request: Request):
         data = await request.json()
         payload = data.get("payload")
         
+        # Archiving (Batch 1 feature)
+        archive_file = f"{ARCHIVE_DIR}/Analyze_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:8]}.json"
+        with open(archive_file, "w") as f:
+            json.dump(data, f)
+            
         if not payload:
             return {"status": "error", "message": "No payload provided"}
             
@@ -83,5 +97,5 @@ async def analyze_setup(request: Request):
         return {"status": "error", "message": str(e), "win_probability": "50", "error_flag": True}
 
 if __name__ == "__main__":
-    print("Starting Cognee Memory Webhook on http://localhost:8000...")
-    uvicorn.run(app, host="0.0.0.0", port=8000)
+    print("Starting Cognee Memory Webhook on http://127.0.0.1:8000...")
+    uvicorn.run(app, host="127.0.0.1", port=8000)
