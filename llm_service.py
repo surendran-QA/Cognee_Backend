@@ -23,17 +23,23 @@ def save_failed_payload(payload: str, endpoint: str):
     print(f"\n[!] ULTIMATE FALLBACK TRIGGERED:")
     print(f"[!] Payload safely written to {filename}\n")
 
-async def process_memory_payload(payload: str, auto_cognify: bool, payload_counter: int):
+async def process_memory_payload(payload: str, auto_cognify: bool, payload_counter: int, fields: dict = None):
     print("1. [+] Injecting Raw Payload into Cognee Memory Engine...")
     await cognee.add(payload, dataset_name="nq_live_trades")
     
-    if auto_cognify:
-        print("2. [>] Cognifying (Extracting Knowledge Graph via Mistral)...")
+    is_eod = False
+    if fields and fields.get("trade_result") == "EOD Flatten":
+        is_eod = True
+
+    if auto_cognify and is_eod:
+        print("2. [>] End of Day Detected! Batch Cognifying the entire day's dataset...")
         await cognee.cognify()
         print("3. [OK] Trade Data Successfully Extracted into AI Knowledge Graph!")
         print("-> [INFO] Mistral LLM has mapped the new market relationships for future predictions.")
+    elif auto_cognify and not is_eod:
+        print("2. [>>] Skipping Cognify (Delayed until End of Day EOD Flatten).")
     else:
-        print("2. [>>] Skipping Cognify (Saved for manual batch processing).")
+        print("2. [>>] Skipping Cognify (auto_cognify disabled).")
         
     print(f"[Background Worker] Payload {payload_counter} received | data processing Completed")
     print("="*60 + "\n")

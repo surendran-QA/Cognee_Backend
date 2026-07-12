@@ -37,8 +37,9 @@ async def background_worker():
                 
             payload = data.get("payload")
             auto_cognify = data.get("auto_cognify", False)
+            fields = data.get("fields")
             
-            await process_memory_payload(payload, auto_cognify, payload_counter)
+            await process_memory_payload(payload, auto_cognify, payload_counter, fields)
             
             try:
                 os.remove(filepath)

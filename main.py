@@ -39,6 +39,27 @@ async def add_memory(request: Request):
     try:
         data = await request.json()
         payload = data.get("payload")
+        fields = data.get("fields")
+        
+        # L2 Idempotency Bouncer
+        session_id = fields.get("session_id") if fields else None
+        if session_id:
+            processed_file = "Processed_Sessions.txt"
+            if os.path.exists(processed_file):
+                with open(processed_file, "r") as f:
+                    processed_ids = set(line.strip() for line in f)
+                if session_id in processed_ids:
+                    print(f"\n[!] Bouncer Blocked Duplicate /memory payload for {session_id}")
+                    return {"status": "error", "message": f"Duplicate session_id detected: {session_id}. Payload rejected to protect graph."}
+            
+            with open(processed_file, "a") as f:
+                f.write(f"{session_id}\n")
+                
+        # M4 Quantitative Math Ledger
+        if fields:
+            ledger_file = "Quantitative_Trade_Log.jsonl"
+            with open(ledger_file, "a") as f:
+                f.write(json.dumps(fields) + "\n")
         
         # Archiving (Batch 1 feature)
         archive_file = f"{ARCHIVE_DIR}/Memory_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:8]}.json"
