@@ -1,0 +1,33 @@
+{
+    "id": "chatcmpl-k3q7wqmb021iikn48q2g5",
+    "object": "chat.completion",
+    "created": 1783696526,
+    "model": "qwen2.5-coder-7b-instruct",
+    "choices": [
+        {
+            "index": 0,
+            "message": {
+                "role": "assistant",
+                "content": "```json\n{\n  \"confidence_score\": \"75\",\n  \"historical_win_rate\": \"60%\",\n  \"narrative\": \"The trade signal was generated based on a price bounce from the IB_Low and crossing above the VAL towards the POC. However, the historical win rate is only 60%, indicating that while there are some profitable trades, there are also losses. The confidence score is moderate due to the relatively low win rate and the lack of recent data to support a higher confidence level.\"\n}\n```",
+                "reasoning_content": "",
+                "tool_calls": []
+            },
+            "logprobs": null,
+            "finish_reason": "stop"
+        }
+    ],
+    "usage": {
+        "prompt_tokens": 394,
+        "completion_tokens": 110,
+        "total_tokens": 504,
+        "completion_tokens_details": {
+            "reasoning_tokens": 0
+        }
+    },
+    "stats": {},
+    "system_fingerprint": "qwen2.5-coder-7b-instruct",
+    "benchmark_metadata": {
+        "execution_time_seconds": 52.05,
+        "model_tested": "qwen2.5-coder-7b-instruct"
+    }
+}
