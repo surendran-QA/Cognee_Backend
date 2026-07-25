@@ -10,11 +10,8 @@ from queue_manager import payload_queue, background_worker, INGESTION_DIR
 from llm_service import analyze_setup_payload, save_failed_payload
 import os
 
-from opentelemetry import trace
-from opentelemetry.sdk.trace import TracerProvider
-from opentelemetry.sdk.trace.export import BatchSpanProcessor
-from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExporter
-from opentelemetry.sdk.resources import Resource
+import telemetry
+import logging
 from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 
 ARCHIVE_DIR = "ArchivedPayloads"
@@ -24,37 +21,23 @@ from contextlib import asynccontextmanager
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    logging.info("Starting up FastAPI Ninaivaatral Quant Server...")
     console_ui.print_logo()
     
     pending_files = glob.glob(f"{INGESTION_DIR}/*.json")
     for file in pending_files:
         await payload_queue.put(file)
     if pending_files:
-        print(f"[Startup] Recovered {len(pending_files)} pending payloads from disk!")
+        logging.info(f"[Startup] Recovered {len(pending_files)} pending payloads from disk!")
         
     asyncio.create_task(background_worker())
     yield
 
 app = FastAPI(title="Ninaivaatral Quant - Cognee Integration", lifespan=lifespan)
 
-# --- OTel / SigNoz Observability Boilerplate ---
-# 1. Define the service name that will appear in SigNoz
-resource = Resource(attributes={
-    "service.name": "ninaivaatral-brain"
-})
-
-# 2. Set up the tracer provider
-provider = TracerProvider(resource=resource)
-trace.set_tracer_provider(provider)
-
-# 3. Configure the OTLP Exporter to send traces to the local SigNoz instance
-otlp_exporter = OTLPSpanExporter(endpoint="http://localhost:4317", insecure=True)
-span_processor = BatchSpanProcessor(otlp_exporter)
-provider.add_span_processor(span_processor)
-
-# 4. Auto-instrument the FastAPI app
+# Auto-instrument the FastAPI app using the telemetry provider
 FastAPIInstrumentor.instrument_app(app)
-# -----------------------------------------------
+
 
 @app.post("/memory")
 async def add_memory(request: Request):
@@ -65,17 +48,20 @@ async def add_memory(request: Request):
     try:
         data = await request.json()
         payload = data.get("payload")
-        fields = data.get("fields")
+        fields = data.get("fields") or {}
+        
+        # Log incoming memory payload with structured fields
+        logging.info("Received /memory payload", extra={"extra_context": fields})
         
         # L2 Idempotency Bouncer
-        session_id = fields.get("session_id") if fields else None
+        session_id = fields.get("session_id")
         if session_id:
             processed_file = "Processed_Sessions.txt"
             if os.path.exists(processed_file):
                 with open(processed_file, "r") as f:
                     processed_ids = set(line.strip() for line in f)
                 if session_id in processed_ids:
-                    print(f"\n[!] Bouncer Blocked Duplicate /memory payload for {session_id}")
+                    logging.warning(f"Bouncer Blocked Duplicate /memory payload for {session_id}", extra={"extra_context": {"session_id": session_id}})
                     return {"status": "error", "message": f"Duplicate session_id detected: {session_id}. Payload rejected to protect graph."}
             
             with open(processed_file, "a") as f:
@@ -86,6 +72,14 @@ async def add_memory(request: Request):
             ledger_file = "Quantitative_Trade_Log.jsonl"
             with open(ledger_file, "a") as f:
                 f.write(json.dumps(fields) + "\n")
+                
+            # Record slippage metric if present
+            if "slippage_ticks" in fields:
+                try:
+                    slippage = float(fields["slippage_ticks"])
+                    telemetry.trade_slippage_ticks_histogram.record(slippage, {"symbol": fields.get("symbol", "Unknown")})
+                except Exception as ex:
+                    logging.warning(f"Failed to record slippage metric: {ex}")
         
         # Archiving (Batch 1 feature)
         archive_file = f"{ARCHIVE_DIR}/Memory_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:8]}.json"
@@ -101,10 +95,13 @@ async def add_memory(request: Request):
             
         await payload_queue.put(filename)
         
+        # Update queue length gauge
+        telemetry.pacing_queue_length_gauge.set(payload_queue.qsize(), {"status": "pending"})
+        
         return {"status": "success", "message": "Payload securely queued for processing."}
         
     except Exception as e:
-        print(f"Error queueing memory: {str(e)}")
+        logging.error(f"Error queueing memory: {str(e)}", exc_info=True)
         return {"status": "error", "message": str(e)}
 
 analyze_counter = 0
@@ -119,6 +116,10 @@ async def analyze_setup(request: Request):
     try:
         data = await request.json()
         payload = data.get("payload")
+        fields = data.get("fields") or {}
+        
+        # Log incoming analysis setup
+        logging.info("Received /analyze request", extra={"extra_context": fields})
         
         # Archiving (Batch 1 feature)
         archive_file = f"{ARCHIVE_DIR}/Analyze_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:8]}.json"
@@ -129,20 +130,40 @@ async def analyze_setup(request: Request):
             return {"status": "error", "message": "No payload provided"}
             
         analyze_counter += 1
-        print("\n" + "="*60)
-        print(f">>> [PAYLOAD {analyze_counter}] ACTIVE ANALYSIS REQUEST RECEIVED")
-        print("="*60)
-        print(payload)
-        print("="*60)
+        logging.info(f"Active setup analysis request #{analyze_counter} started")
         
-        return await analyze_setup_payload(payload, payload_queue, INGESTION_DIR)
+        # Call backend logic to query graph & get LLM confidence score
+        response = await analyze_setup_payload(payload, payload_queue, INGESTION_DIR)
+        
+        # Parse profile shape and response status for telemetry metrics
+        shape = "Unknown"
+        for line in payload.split("\n"):
+            if "Profile Shape:" in line:
+                shape = line.split("Profile Shape:")[-1].strip()
+                
+        status = "approved"
+        try:
+            prob = int(response.get("win_probability", response.get("confidence_score", 50)))
+            if prob < 40 or response.get("status") == "vetoed":
+                status = "vetoed"
+        except Exception:
+            pass
+            
+        telemetry.trade_decisions_counter.add(1, {"status": status, "shape": shape})
+        logging.info(f"Setup analysis complete. Result: {status}", extra={"extra_context": response})
+        
+        # Update queue length gauge
+        telemetry.pacing_queue_length_gauge.set(payload_queue.qsize(), {"status": "pending"})
+        
+        return response
         
     except Exception as e:
-        print(f"Error analyzing setup: {str(e)}")
+        logging.error(f"Error analyzing setup: {str(e)}", exc_info=True)
         if 'payload' in locals() and payload:
             save_failed_payload(payload, "analyze")
         return {"status": "error", "message": str(e), "win_probability": "50", "error_flag": True}
 
 if __name__ == "__main__":
-    print("Starting Cognee Memory Webhook on http://127.0.0.1:8000...")
+    logging.info("Starting uvicorn server on http://127.0.0.1:8000...")
     uvicorn.run(app, host="127.0.0.1", port=8000)
+

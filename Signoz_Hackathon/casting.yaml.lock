@@ -1,0 +1,24 @@
+apiVersion: v1alpha1
+kind: Installation
+metadata:
+  name: signoz
+spec:
+  deployment:
+    mode: docker
+    flavor: compose
+  mcp:
+    spec:
+      enabled: true
+status:
+  components:
+    clickhouse:
+      version: 24.3.3-alpine
+    signoz-otel-collector:
+      version: 0.102.0
+    query-service:
+      version: 0.45.0
+    frontend:
+      version: 0.45.0
+    alertmanager:
+      version: 0.23.0
+  lockVersion: 1
