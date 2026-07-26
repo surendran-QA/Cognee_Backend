@@ -1,3 +1,10 @@
+import sys
+import os
+parent_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if parent_dir not in sys.path:
+    sys.path.append(parent_dir)
+    sys.path.append(os.path.join(parent_dir, "Signoz_Hackathon"))
+
 import asyncio
 from fastapi import FastAPI, Request
 import uvicorn

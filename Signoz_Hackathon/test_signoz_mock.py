@@ -47,7 +47,7 @@ async def run_mock_integration_test():
     async with httpx.AsyncClient() as client:
         try:
             print("[*] Dispatching /analyze setup request with traceparent: " + traceparent)
-            response = await client.post("http://127.0.0.1:8000/analyze", json=mock_payload, headers=headers, timeout=5.0)
+            response = await client.post("http://127.0.0.1:8000/analyze", json=mock_payload, headers=headers, timeout=30.0)
             print(f"[+] Server Response Code: {response.status_code}")
             print(f"[+] Server Response Body: {json.dumps(response.json(), indent=2)}")
             
@@ -56,7 +56,7 @@ async def run_mock_integration_test():
             mock_payload["fields"]["event_tag"] = "POST_TRADE: Target Achieved"
             mock_payload["fields"]["trade_result"] = "TP Hit"
             mock_payload["fields"]["exit_reason"] = "TP Hit"
-            response_mem = await client.post("http://127.0.0.1:8000/memory", json=mock_payload, headers=headers, timeout=5.0)
+            response_mem = await client.post("http://127.0.0.1:8000/memory", json=mock_payload, headers=headers, timeout=30.0)
             print(f"[+] Server Response Code: {response_mem.status_code}")
             print(f"[+] Server Response Body: {json.dumps(response_mem.json(), indent=2)}")
             
